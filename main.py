@@ -1,4 +1,5 @@
 import random
+import threading
 import time
 import urllib.request
 import wave
@@ -46,6 +47,13 @@ def play_wav(filename):
     wf.close()
 
 
+def wav_duration(filename):
+    wf = wave.open(filename, "rb")
+    duration = wf.getnframes() / wf.getframerate()
+    wf.close()
+    return duration
+
+
 def judge(user_hand, pc_hand):
     if user_hand == pc_hand:
         return "draw"
@@ -54,9 +62,10 @@ def judge(user_hand, pc_hand):
     return "lose"
 
 
-def capture_hand(cap, recognizer, start_time):
+def capture_hand(cap, recognizer, start_time, pon_time):
     same_hand = None
     same_count = 0
+    pon_passed = False
     deadline = time.time() + 10
 
     while time.time() < deadline:
@@ -84,7 +93,18 @@ def capture_hand(cap, recognizer, start_time):
             same_hand = hand
             same_count = 1 if hand is not None else 0
 
-        text = HAND_EN[hand] if hand else "SHOW YOUR HAND"
+        now = time.time()
+        if now < pon_time:
+            # 「ぽん」の前に手が確定したらフライング
+            if same_count >= 5:
+                return "flying"
+            text = "WAIT..."
+        else:
+            if not pon_passed:
+                # ぽんの前から出していた手は数え直す
+                pon_passed = True
+                same_count = 0
+            text = HAND_EN[hand] if hand else "PON! SHOW YOUR HAND"
         cv2.putText(
             frame, text, (20, 50), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 255, 0), 3
         )
@@ -159,6 +179,25 @@ def show_result(cap, user_hand, pc_hand, result, draw_count):
     cv2.waitKey(2000)
 
 
+def show_foul(cap):
+    ret, frame = cap.read()
+    if not ret:
+        return
+
+    frame = cv2.flip(frame, 1)
+    cv2.putText(
+        frame,
+        "FLYING! YOU LOSE!",
+        (20, 120),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        1.6,
+        (0, 0, 255),
+        5,
+    )
+    cv2.imshow("Janken", frame)
+    cv2.waitKey(2000)
+
+
 def main():
     make_sounds()
 
@@ -184,12 +223,21 @@ def main():
     with vision.GestureRecognizer.create_from_options(options) as recognizer:
         while True:
             if draw_count == 0:
-                play_wav("sounds/janken.wav")
+                sound = "sounds/janken.wav"
             else:
-                play_wav("sounds/aiko.wav")
+                sound = "sounds/aiko.wav"
 
-            user_hand = capture_hand(cap, recognizer, start_time)
+            # 音声を流しながらカメラを見る。「ぽん」は音声の後半で鳴る
+            pon_time = time.time() + wav_duration(sound) * 0.65
+            threading.Thread(target=play_wav, args=(sound,), daemon=True).start()
+
+            user_hand = capture_hand(cap, recognizer, start_time, pon_time)
             if user_hand == "quit":
+                break
+            if user_hand == "flying":
+                print("フライング！あなたの負け")
+                show_foul(cap)
+                play_wav("sounds/lose.wav")
                 break
             if user_hand is None:
                 print("手が認識できませんでした。もう一度出してください")
