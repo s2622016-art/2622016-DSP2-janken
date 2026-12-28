@@ -1,0 +1,7 @@
+opencv-python
+mediapipe
+pyaudio
+pyttsx3
+pydub
+audioop-lts
+standard-aifc
